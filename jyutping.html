@@ -142,11 +142,18 @@
                 const name = (v.name || '').toLowerCase();
                 const isLocal = v.localService === true;
                 const isEspeak = name.includes('espeak');
+                const isGoogle = name.includes('google');
                 let score = 0;
-                if (isLocal && !isEspeak) score = 40;
-                else if (isOnline && !isLocal && !isEspeak) score = 30;
-                else if (isLocal) score = isOnline ? 20 : 30;
-                else score = 10;
+                if (isOnline) {
+                    if (!isLocal && !isEspeak) score = isGoogle ? 55 : 50;
+                    else if (isLocal && !isEspeak) score = 35;
+                    else if (isLocal) score = 20;
+                    else score = 15;
+                } else {
+                    if (isLocal && !isEspeak) score = 50;
+                    else if (isLocal) score = 35;
+                    else score = 10;
+                }
                 if (v.default) score += 2;
                 return score;
             };

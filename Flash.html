@@ -123,6 +123,28 @@ $(document).ready(function(){
                         </label>
                     </div>
                 </div>
+
+                <div class="setting-suboptions" id="voice_source_setting_group" style="margin-top: 10px;">
+                    <div style="font-size: 0.8rem; font-weight: 500; color: #334155; margin-bottom: 4px;">Voice Source:</div>
+                    <div id="voice_source_choice_wrap" style="display: none;">
+                        <div class="setting-radio-group" role="radiogroup" aria-label="Voice source selection">
+                            <label class="setting-radio-label" title="Prefer network voices when online, fall back to local voices">
+                                <input type="radio" name="voice_source_pref" value="auto" id="voice_source_auto" checked onchange="onSettingChange()">
+                                <span>Auto</span>
+                            </label>
+                            <label class="setting-radio-label" title="Prefer online network voices">
+                                <input type="radio" name="voice_source_pref" value="network" id="voice_source_network" onchange="onSettingChange()">
+                                <span>Network</span>
+                            </label>
+                            <label class="setting-radio-label" title="Prefer built-in local device voices">
+                                <input type="radio" name="voice_source_pref" value="local" id="voice_source_local" onchange="onSettingChange()">
+                                <span>Local</span>
+                            </label>
+                        </div>
+                        <div class="setting-desc" style="margin-left: 0; margin-top: 4px;">Auto prefers network voices when online and falls back to local voices.</div>
+                    </div>
+                    <div id="voice_source_info" class="setting-desc" style="margin-left: 0; margin-top: 2px;">Checking available voices on this platform...</div>
+                </div>
             </div>
 
             <div class="setting-section">

@@ -9,6 +9,7 @@ var appSettings = {
     speakQuestions: true,
     speakAnswers: true,
     speechSpeed: "normal", // "slow" (0.4), "normal" (0.8), "fast" (1.0)
+    voiceSource: "auto",   // "auto" (prefer network, fall back to local), "network", "local"
     passiveMode: false,
     questionTimeoutSec: 3.5,
     decayTimeoutSec: 2.5,
@@ -50,6 +51,12 @@ function loadSettings() {
                 appSettings.speechSpeed = savedSpeed;
             } else {
                 appSettings.speechSpeed = "normal";
+            }
+            var savedVoiceSource = localStorage.getItem("flashtype_voice_source");
+            if (savedVoiceSource === "auto" || savedVoiceSource === "network" || savedVoiceSource === "local") {
+                appSettings.voiceSource = savedVoiceSource;
+            } else {
+                appSettings.voiceSource = "auto";
             }
             if (localStorage.getItem("flashtype_passive_mode") !== null) {
                 appSettings.passiveMode = localStorage.getItem("flashtype_passive_mode") === "true";
@@ -112,6 +119,7 @@ function saveSettings() {
             localStorage.setItem("flashtype_speak_questions", appSettings.speakQuestions);
             localStorage.setItem("flashtype_speak_answers", appSettings.speakAnswers);
             localStorage.setItem("flashtype_speech_speed", appSettings.speechSpeed || "normal");
+            localStorage.setItem("flashtype_voice_source", appSettings.voiceSource || "auto");
             localStorage.setItem("flashtype_passive_mode", appSettings.passiveMode);
             localStorage.setItem("flashtype_q_timeout", appSettings.questionTimeoutSec);
             localStorage.setItem("flashtype_d_timeout", appSettings.decayTimeoutSec);
@@ -198,6 +206,7 @@ function syncSettingsUI() {
         renderLessonChecklist();
     }
 
+    syncVoiceSourceUI();
     syncDebugVoiceUI();
 }
 
@@ -254,6 +263,23 @@ function onSettingChange() {
     appSettings.speakAnswers = $("#setting_speak_answers").is(":checked");
     var speedVal = $("input[name='speech_speed_pref']:checked").val() || "normal";
     appSettings.speechSpeed = speedVal;
+    var prevVoiceSource = appSettings.voiceSource || "auto";
+    var voiceSourceVal = $("input[name='voice_source_pref']:checked").val();
+    if (voiceSourceVal === "auto" || voiceSourceVal === "network" || voiceSourceVal === "local") {
+        appSettings.voiceSource = voiceSourceVal;
+        if (voiceSourceVal !== prevVoiceSource && typeof isDebugMode === "function" && isDebugMode()) {
+            // If user explicitly changes Voice Source while in debug=1, reset specific debug overrides
+            // back to Default / Auto-detect so the chosen Voice Source takes effect immediately.
+            appSettings.preferredEnglishVoiceURI = "";
+            var activeLangId = (typeof getCurrentActiveLanguageId === "function") ? getCurrentActiveLanguageId() : (typeof activeSessionLanguage !== "undefined" ? activeSessionLanguage : "");
+            if (activeLangId && appSettings.preferredTargetVoices && appSettings.preferredTargetVoices[activeLangId]) {
+                appSettings.preferredTargetVoices[activeLangId] = "";
+            }
+            if (typeof populateDebugVoiceSelectors === "function") {
+                populateDebugVoiceSelectors();
+            }
+        }
+    }
     appSettings.passiveMode = $("#setting_passive_mode").is(":checked");
 
     var qVal = parseFloat($("#setting_q_timeout").val());
@@ -326,7 +352,7 @@ function filterVoicesForLanguage(voices, langId) {
         return voices.filter(function(v) {
             var l = (v.lang || "").replace(/_/g, "-").toLowerCase();
             var n = (v.name || "").toLowerCase();
-            return l === "zh-hk" || l.indexOf("yue") !== -1 || n.indexOf("cantonese") !== -1 || n.indexOf("hong kong") !== -1;
+            return l === "zh-hk" || l.indexOf("zh-hk-") === 0 || l.indexOf("yue") !== -1 || n.indexOf("cantonese") !== -1 || n.indexOf("hong kong") !== -1 || n.indexOf("粵語") !== -1 || n.indexOf("粤语") !== -1 || n.indexOf("廣東話") !== -1;
         });
     }
     if (lid === "mandarin") {
@@ -457,6 +483,80 @@ function populateDebugVoiceSelectors() {
                       '</option>';
         }
         $englishSelect.html(enHtml);
+    }
+}
+
+function syncVoiceSourceUI() {
+    if (typeof $ === "undefined") return;
+    var $group = $("#voice_source_setting_group");
+    if (!$group.length) return;
+
+    var $choiceWrap = $("#voice_source_choice_wrap");
+    var $info = $("#voice_source_info");
+
+    var pref = appSettings.voiceSource || "auto";
+    if (pref === "network") {
+        $("#voice_source_network").prop("checked", true);
+    } else if (pref === "local") {
+        $("#voice_source_local").prop("checked", true);
+    } else {
+        $("#voice_source_auto").prop("checked", true);
+    }
+
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+        $choiceWrap.hide();
+        $info.text("Speech synthesis is not supported on this platform.").show();
+        return;
+    }
+
+    var voices = (typeof getAvailableVoices === "function")
+        ? getAvailableVoices()
+        : (window.speechSynthesis.getVoices() || []);
+
+    if (!voices || voices.length === 0) {
+        $choiceWrap.hide();
+        $info.text("Checking available voices on this platform...").show();
+        if (!syncVoiceSourceUI._retryPending) {
+            syncVoiceSourceUI._retryPending = true;
+            setTimeout(function() {
+                syncVoiceSourceUI._retryPending = false;
+                var retryVoices = (typeof getAvailableVoices === "function")
+                    ? getAvailableVoices()
+                    : (window.speechSynthesis.getVoices() || []);
+                if (retryVoices && retryVoices.length > 0) {
+                    syncVoiceSourceUI();
+                } else {
+                    $("#voice_source_choice_wrap").hide();
+                    $("#voice_source_info").text("No speech voices detected on this platform.").show();
+                }
+            }, 600);
+        }
+        return;
+    }
+
+    var hasLocal = false;
+    var hasNetwork = false;
+    for (var i = 0; i < voices.length; i++) {
+        if (voices[i].localService === true) {
+            hasLocal = true;
+        } else {
+            hasNetwork = true;
+        }
+        if (hasLocal && hasNetwork) break;
+    }
+
+    if (hasLocal && hasNetwork) {
+        $info.hide();
+        $choiceWrap.show();
+    } else if (hasLocal) {
+        $choiceWrap.hide();
+        $info.text("Only local voices are available on this platform.").show();
+    } else if (hasNetwork) {
+        $choiceWrap.hide();
+        $info.text("Only network voices are available on this platform.").show();
+    } else {
+        $choiceWrap.hide();
+        $info.text("No speech voices detected on this platform.").show();
     }
 }
 

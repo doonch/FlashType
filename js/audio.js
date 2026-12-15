@@ -82,10 +82,13 @@ function getAvailableVoices() {
     return cachedSpeechVoices;
 }
 
-function pickBestVoice(candidates) {
+function pickBestVoice(candidates, targetLangLower) {
     if (!candidates || candidates.length === 0) return null;
     if (candidates.length === 1) return candidates[0];
 
+    var mode = (typeof appSettings !== "undefined" && appSettings && appSettings.voiceSource)
+        ? appSettings.voiceSource
+        : "auto";
     var isOnline = (typeof navigator === "undefined" || typeof navigator.onLine !== "boolean") ? true : navigator.onLine;
     var bestVoice = candidates[0];
     var bestScore = -1;
@@ -93,23 +96,58 @@ function pickBestVoice(candidates) {
     for (var i = 0; i < candidates.length; i++) {
         var v = candidates[i];
         var vName = (v.name || "").toLowerCase();
+        var vLang = (v.lang || "").replace(/_/g, "-").toLowerCase();
         var isLocal = (v.localService === true);
         var isEspeak = (vName.indexOf("espeak") !== -1);
+        var isGoogle = (vName.indexOf("google") !== -1);
         var score = 0;
 
-        if (isLocal && !isEspeak) {
-            // Native local voice (e.g. Chrome OS native voice, Apple local voice, Windows local voice)
-            score = 40;
-        } else if (isOnline && !isLocal && !isEspeak) {
-            // Network voice when online (e.g. Google TTS) when no native local voice exists
-            score = 30;
-        } else if (isLocal) {
-            // Local fallback (e.g. eSpeak) — prioritized over remote voices when offline
-            score = isOnline ? 20 : 30;
+        if (mode === "local") {
+            if (isLocal && !isEspeak) {
+                score = 50;
+            } else if (isLocal) {
+                score = 35;
+            } else if (!isEspeak) {
+                score = isGoogle ? 25 : 20;
+            } else {
+                score = 10;
+            }
+        } else if (mode === "network") {
+            if (!isLocal && !isEspeak) {
+                score = isGoogle ? 55 : 50;
+            } else if (!isLocal) {
+                score = 40;
+            } else if (!isEspeak) {
+                score = 20;
+            } else {
+                score = 10;
+            }
         } else {
-            score = 10;
+            // "auto": prefer network voices when online, fall back to local voices
+            if (isOnline) {
+                if (!isLocal && !isEspeak) {
+                    score = isGoogle ? 55 : 50;
+                } else if (isLocal && !isEspeak) {
+                    score = 35;
+                } else if (isLocal) {
+                    score = 20;
+                } else {
+                    score = 15;
+                }
+            } else {
+                if (isLocal && !isEspeak) {
+                    score = 50;
+                } else if (isLocal) {
+                    score = 35;
+                } else {
+                    score = 10;
+                }
+            }
         }
 
+        if (targetLangLower && vLang === targetLangLower) {
+            score += 3;
+        }
         if (v.default) {
             score += 2;
         }
@@ -129,8 +167,8 @@ function selectVoiceForLang(voices, lang) {
     var targetLangLower = lang.replace(/_/g, "-").toLowerCase();
     var targetLangPrefix = targetLangLower.split("-")[0];
 
-    // 1. Check user-selected debug voice preferences first
-    if (typeof appSettings !== "undefined") {
+    // 1. Check user-selected debug voice preferences first (ONLY when debug=1 is active)
+    if (typeof isDebugMode === "function" && isDebugMode() && typeof appSettings !== "undefined") {
         if (targetLangPrefix === "en" && appSettings.preferredEnglishVoiceURI) {
             for (var ev = 0; ev < voices.length; ev++) {
                 if (voices[ev].voiceURI === appSettings.preferredEnglishVoiceURI) {
@@ -156,12 +194,21 @@ function selectVoiceForLang(voices, lang) {
         for (var v = 0; v < voices.length; v++) {
             var vName = (voices[v].name || "").toLowerCase();
             var vLang = (voices[v].lang || "").replace(/_/g, "-").toLowerCase();
-            if (vLang === "zh-hk" || vName.indexOf("cantonese") !== -1 || vName.indexOf("hong kong") !== -1 || vLang.indexOf("yue") !== -1) {
+            if (
+                vLang === "zh-hk" ||
+                vLang.indexOf("zh-hk-") === 0 ||
+                vLang.indexOf("yue") !== -1 ||
+                vName.indexOf("cantonese") !== -1 ||
+                vName.indexOf("hong kong") !== -1 ||
+                vName.indexOf("粵語") !== -1 ||
+                vName.indexOf("粤语") !== -1 ||
+                vName.indexOf("廣東話") !== -1
+            ) {
                 cantoneseCandidates.push(voices[v]);
             }
         }
         if (cantoneseCandidates.length > 0) {
-            return pickBestVoice(cantoneseCandidates);
+            return pickBestVoice(cantoneseCandidates, "zh-hk");
         }
     }
 
@@ -176,33 +223,22 @@ function selectVoiceForLang(voices, lang) {
             }
         }
         if (mandarinCandidates.length > 0) {
-            return pickBestVoice(mandarinCandidates);
+            return pickBestVoice(mandarinCandidates, "zh-cn");
         }
     }
 
-    // 4. Exact language match (e.g. es-ES, pl-PL, fr-FR)
-    var exactCandidates = [];
-    for (var i = 0; i < voices.length; i++) {
-        var vLangExact = (voices[i].lang || "").replace(/_/g, "-").toLowerCase();
-        if (vLangExact === targetLangLower) {
-            exactCandidates.push(voices[i]);
-        }
-    }
-    if (exactCandidates.length > 0) {
-        return pickBestVoice(exactCandidates);
-    }
-
-    // 5. Language prefix match (e.g. es, pl, fr)
+    // 4. Language match (pool exact & regional prefix matches so Voice Source is honored across regions,
+    // while exact region match receives a tie-breaking preference inside pickBestVoice)
     if (targetLangPrefix) {
-        var prefixCandidates = [];
+        var langCandidates = [];
         for (var k = 0; k < voices.length; k++) {
-            var vLangPrefix = (voices[k].lang || "").replace(/_/g, "-").toLowerCase();
-            if (vLangPrefix === targetLangPrefix || vLangPrefix.indexOf(targetLangPrefix + "-") === 0) {
-                prefixCandidates.push(voices[k]);
+            var vLangNorm = (voices[k].lang || "").replace(/_/g, "-").toLowerCase();
+            if (vLangNorm === targetLangLower || vLangNorm === targetLangPrefix || vLangNorm.indexOf(targetLangPrefix + "-") === 0) {
+                langCandidates.push(voices[k]);
             }
         }
-        if (prefixCandidates.length > 0) {
-            return pickBestVoice(prefixCandidates);
+        if (langCandidates.length > 0) {
+            return pickBestVoice(langCandidates, targetLangLower);
         }
     }
 
@@ -255,6 +291,9 @@ function speakText(text, lang, speakSourceText, rate) {
                 var matchedVoice = selectVoiceForLang(voices, lang);
                 if (matchedVoice) {
                     utterance.voice = matchedVoice;
+                    if (matchedVoice.lang) {
+                        utterance.lang = matchedVoice.lang;
+                    }
                 }
 
                 retainUtterance(utterance);
@@ -457,6 +496,9 @@ if (typeof window !== "undefined" && "speechSynthesis" in window) {
 
     window.speechSynthesis.onvoiceschanged = function() {
         getAvailableVoices();
+        if (typeof syncVoiceSourceUI === "function") {
+            syncVoiceSourceUI();
+        }
         if (typeof populateDebugVoiceSelectors === "function") {
             populateDebugVoiceSelectors();
         }
